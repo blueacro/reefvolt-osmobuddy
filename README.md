@@ -98,11 +98,11 @@ OLEDs burn in, and a screen that shows the same pressures for two years does. Th
 
 ### Salt mix menu
 
-The rotary encoder (A = IO4, B = IO10) and its push switch (IO9) drive a small menu for a saltwater mixing station: **Start mix**, **Stop mix** and **Salt mix OK**. Turning or pressing the knob opens it; **holding the knob for 1.5 s** sends the selected item; a short click closes it; it closes on its own after 15 s. A press that opens the menu never sends anything.
+The rotary encoder (A = IO4, B = IO10) and its push switch (IO9) drive a small menu for a saltwater mixing station. Its items follow the barrel cycle: **Fill barrel**, **Stop fill**, **Salt added: mix**, **Stop mix** and **Salt mix OK**. The menu shows three at a time and opens on the one the current stage waits for. Turning or pressing the knob opens it; **holding the knob for 1.5 s** sends the selected item; a short click closes it; it closes on its own after 15 s. A press that opens the menu never sends anything.
 
 IO9 is the ESP32-C3's BOOT pin: holding the knob down while the board powers up starts the bootloader instead of the firmware.
 
-OsmoBuddy only *asks*; Home Assistant decides. Each choice arrives as an event on the `Salt mix control` event entity, with `event_type` set to `start_mix`, `stop_mix` or `salt_ok`. An automation maps these to whatever runs your mix:
+OsmoBuddy only *asks*; Home Assistant decides. Each choice arrives as an event on the `Salt mix control` event entity, with `event_type` set to `fill_start`, `fill_stop`, `salt_added`, `stop_mix` or `salt_ok`. An automation maps these to whatever runs your barrel. **Stop fill** also closes the salt-fill valve on the board, and **Salt mix OK** also pulses the relay, so both work without Home Assistant. **Fill barrel** goes only through Home Assistant, which should refuse it unless water changes are held, so the pumps cannot draw unmixed water. **Salt added** means the salt is in: record it and start the mix.
 
 ```yaml
 triggers:
@@ -116,8 +116,12 @@ conditions:
          and trigger.from_state.state != 'unavailable' }}
 actions:
   - choose:
-      - conditions: "{{ trigger.to_state.attributes.event_type == 'start_mix' }}"
-        sequence: [{ action: script.salt_mix_start }]
+      - conditions: "{{ trigger.to_state.attributes.event_type == 'fill_start' }}"
+        sequence: [{ action: script.salt_fill_start }]
+      - conditions: "{{ trigger.to_state.attributes.event_type == 'fill_stop' }}"
+        sequence: [{ action: script.salt_fill_stop }]
+      - conditions: "{{ trigger.to_state.attributes.event_type == 'salt_added' }}"
+        sequence: [{ action: script.salt_added }]   # record it, start the mix
       - conditions: "{{ trigger.to_state.attributes.event_type == 'stop_mix' }}"
         sequence: [{ action: script.salt_mix_stop }]
       - conditions: "{{ trigger.to_state.attributes.event_type == 'salt_ok' }}"
@@ -128,9 +132,11 @@ The display and the status light read two Home Assistant sensors, named by the `
 
 | Sensor | Value | What OsmoBuddy does |
 |--------|-------|---------------------|
-| stage (`sensor.salt_mix_stage`) | `mixing` | shows `MIX 123m` |
+| stage (`sensor.salt_mix_stage`) | `refill` — water changes held, barrel low or not refilled since | large blinking **FILL BARREL** prompt, even on the dark screen; the status light flashes every 2 s; the menu opens on **Fill barrel** |
+| | `filling` — the salt-fill valve is open | the screen stays on and shows `SF`; the menu opens on **Stop fill** |
+| | `add_salt` — refilled, no mix since | large blinking **ADD SALT** prompt; the status light blinks 1 s on, 1 s off; the menu opens on **Salt added: mix** |
+| | `mixing` | shows `MIX 123m`; the menu opens on **Stop mix** |
 | | `test` — mix finished, water changes held until someone tests salinity | large blinking **TEST SALT** prompt, even on the dark screen; the status light blinks at 1 Hz; the menu opens on **Salt mix OK** |
-| | `refill` — mixing barrel low | shows `REFILL`; the status light flashes every 2 s |
 | | `ready` | nothing |
 | minutes (`sensor.salt_mix_minutes_left`) | minutes left in the mix | used in `MIX 123m` |
 
